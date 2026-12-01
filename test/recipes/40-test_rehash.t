@@ -23,7 +23,7 @@ setup("test_rehash");
 plan skip_all => "test_rehash is not available on this platform"
     unless run(app(["openssl", "rehash", "-help"]));
 
-plan tests => 4;
+plan tests => 6;
 
 indir "rehash.$$" => sub {
     prepare();
@@ -54,6 +54,58 @@ indir "rehash.$$" => sub {
            'Testing rehash operations on readonly directory');
     }
     chmod 0700, curdir();       # make it writable again, so cleanup works
+}, create => 1, cleanup => 1;
+
+# Two certificates with the same subject name get the links <hash>.0 and
+# <hash>.1.  When the file behind <hash>.0 goes away, the next rehash must
+# remove that link instead of keeping it, and must not leave two links to
+# the remaining file.
+indir "rehash-links.$$" => sub {
+  SKIP: {
+      skip "symbolic links are not available on this platform", 1
+          unless eval { symlink("", ""); 1 };
+
+      copy(srctop_file("test", "certs", "badalt3-cert.pem"), "a.pem")
+          or die "Can't copy: $!\n";
+      copy(srctop_file("test", "certs", "badalt4-cert.pem"), "b.pem")
+          or die "Can't copy: $!\n";
+      run(app(["openssl", "rehash", curdir()]))
+          or die "Can't rehash\n";
+      move("a.pem", "b.pem") or die "Can't move: $!\n";
+      my $ok = run(app(["openssl", "rehash", curdir()]));
+
+      opendir(my $dh, curdir()) or die "Can't open directory: $!\n";
+      my @links = sort grep { -l $_ } readdir($dh);
+      closedir($dh);
+      my @targets = map { readlink($_) } @links;
+      ok($ok && scalar @links == 1 && $links[0] =~ /^[0-9a-f]{8}\.0$/
+         && $targets[0] eq "b.pem",
+         'Testing removal of links to files that no longer exist');
+    }
+}, create => 1, cleanup => 1;
+
+# An old link spelled differently (here "<hash>.00") is read as the same id
+# as the link "<hash>.0" that is kept as-is.  Removing the stale one must
+# not remove the kept one.
+indir "rehash-alias.$$" => sub {
+  SKIP: {
+      skip "symbolic links are not available on this platform", 1
+          unless eval { symlink("", ""); 1 };
+
+      copy(srctop_file("test", "certs", "badalt3-cert.pem"), "a.pem")
+          or die "Can't copy: $!\n";
+      run(app(["openssl", "rehash", curdir()]))
+          or die "Can't rehash\n";
+      opendir(my $dh, curdir()) or die "Can't open directory: $!\n";
+      my ($link) = grep { -l $_ } readdir($dh);
+      closedir($dh);
+      die "No link created\n" unless defined $link;
+      symlink("gone.pem", $link . "0") or die "Can't symlink: $!\n";
+      my $ok = run(app(["openssl", "rehash", curdir()]));
+
+      ok($ok && -l $link && readlink($link) eq "a.pem",
+         'Testing that a kept link survives a stale link with the same id');
+    }
 }, create => 1, cleanup => 1;
 
 sub prepare {

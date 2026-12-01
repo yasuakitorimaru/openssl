@@ -425,12 +425,43 @@ static int do_dir(const char *dirname, enum Hash h)
             nextid = 0;
             memset(idmask, 0, (bp->num_needed + 7) / 8);
             for (ep = bp->first_entry; ep; ep = ep->next)
-                if (ep->old_id < bp->num_needed)
+                if ((ep->need_symlink || !remove_links)
+                    && ep->old_id < bp->num_needed)
                     bit_set(idmask, ep->old_id);
+
+            /*
+             * Remove all old links that are not kept as-is before creating
+             * any new ones, so that a new link is never removed afterwards
+             */
+            for (ep = bp->first_entry; remove_links && ep; ep = ep->next) {
+                if (ep->old_id == (unsigned short)~0
+                    || (ep->need_symlink && ep->old_id < bp->num_needed))
+                    continue;
+                /*
+                 * The link name is rebuilt from the id, and differently
+                 * spelled names (e.g. "<hash>.00") map to the same id.
+                 * Never remove a name that another entry keeps as-is.
+                 */
+                if (ep->old_id < bp->num_needed
+                    && bit_isset(idmask, ep->old_id))
+                    continue;
+                snprintf(buf, buflen, "%s%s%08x.%s%d",
+                    dirname, pathsep, bp->hash,
+                    suffixes[bp->type], ep->old_id);
+                if (verbose)
+                    BIO_printf(bio_out, "unlink %s\n",
+                        &buf[dirlen]);
+                if (unlink(buf) < 0 && errno != ENOENT) {
+                    BIO_printf(bio_err,
+                        "%s: Can't unlink %s, %s\n",
+                        opt_getprog(), buf, strerror(errno));
+                    errs++;
+                }
+            }
 
             for (ep = bp->first_entry; ep; ep = nextep) {
                 nextep = ep->next;
-                if (ep->old_id < bp->num_needed) {
+                if (ep->need_symlink && ep->old_id < bp->num_needed) {
                     /* Link exists, and is used as-is */
                     snprintf(buf, buflen, "%08x.%s%d", bp->hash,
                         suffixes[bp->type], ep->old_id);
@@ -462,20 +493,6 @@ static int do_dir(const char *dirname, enum Hash h)
                         errs++;
                     }
                     bit_set(idmask, nextid);
-                } else if (remove_links) {
-                    /* Link to be deleted */
-                    snprintf(buf, buflen, "%s%s%08x.%s%d",
-                        dirname, pathsep, bp->hash,
-                        suffixes[bp->type], ep->old_id);
-                    if (verbose)
-                        BIO_printf(bio_out, "unlink %s\n",
-                            &buf[dirlen]);
-                    if (unlink(buf) < 0 && errno != ENOENT) {
-                        BIO_printf(bio_err,
-                            "%s: Can't unlink %s, %s\n",
-                            opt_getprog(), buf, strerror(errno));
-                        errs++;
-                    }
                 }
                 OPENSSL_free(ep->filename);
                 OPENSSL_free(ep);
