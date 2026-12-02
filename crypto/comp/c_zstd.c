@@ -220,7 +220,8 @@ static ossl_ssize_t zstd_stateful_compress_block(COMP_CTX *ctx, unsigned char *o
         return -1;
 
     ret = ZSTD_flushStream(state->compressor, &outbuf);
-    if (ZSTD_isError(ret))
+    /* A nonzero return means not all output fit, see the comment above */
+    if (ZSTD_isError(ret) || ret != 0)
         return -1;
 
 end:

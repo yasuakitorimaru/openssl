@@ -126,6 +126,30 @@ static int test_zstd(int n)
 {
     return do_bio_comp(BIO_f_zstd(), n);
 }
+
+/*
+ * A compressed block that does not fit in the output buffer must be an
+ * error, and must not be returned as a shorter, truncated block.
+ */
+static int test_zstd_block_out_too_small(void)
+{
+    COMP_METHOD *meth = COMP_zstd();
+    COMP_CTX *ctx = NULL;
+    unsigned char in[4096], out[16];
+    int ret = 0;
+
+    if (meth == NULL)
+        return TEST_skip("zstd is not available");
+    if (!TEST_int_gt(RAND_bytes(in, sizeof(in)), 0)
+        || !TEST_ptr(ctx = COMP_CTX_new(meth)))
+        goto err;
+    ret = TEST_int_eq(COMP_compress_block(ctx, out, sizeof(out),
+                          in, sizeof(in)),
+        -1);
+err:
+    COMP_CTX_free(ctx);
+    return ret;
+}
 #endif
 #ifndef OPENSSL_NO_BROTLI
 static int test_brotli(int n)
@@ -150,6 +174,7 @@ int setup_tests(void)
 #endif
 #ifndef OPENSSL_NO_ZSTD
     ADD_ALL_TESTS(test_zstd, NUM_SIZES * 4);
+    ADD_TEST(test_zstd_block_out_too_small);
 #endif
     return 1;
 }
